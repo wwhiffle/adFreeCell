@@ -1,10 +1,5 @@
 name: Build Offline Android app (WebView)
 
-# Builds a signed, 100% OFFLINE Android App Bundle: the whole game is bundled
-# inside the APK (no network, no INTERNET permission) and rendered in a WebView.
-# Run it manually from the Actions tab. Uses the same repo secrets as the TWA
-# build (ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_PASSWORD).
-
 on:
   workflow_dispatch:
     inputs:
@@ -48,6 +43,7 @@ jobs:
       - name: Generate launcher icons
         working-directory: android-app
         run: |
+          command -v convert >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y imagemagick)
           gen() { mkdir -p "app/src/main/res/mipmap-$1"; convert "$2" -resize "$3x$3" "app/src/main/res/mipmap-$1/$4"; }
           for d in "mdpi 48" "hdpi 72" "xhdpi 96" "xxhdpi 144" "xxxhdpi 192"; do
             set -- $d; gen "$1" ../icons/icon-512.png "$2" ic_launcher.png; gen "$1" ../icons/icon-512.png "$2" ic_launcher_round.png
@@ -56,22 +52,28 @@ jobs:
             set -- $d; gen "$1" ../icons/icon-maskable-512.png "$2" ic_launcher_foreground.png
           done
 
-      - name: Decode keystore
-        run: echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "${{ github.workspace }}/adfc-upload.jks"
+      - name: Generate personal keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore "${{ github.workspace }}/adfc-upload.jks" \
+            -alias upload \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass 123456 -keypass 123456 \
+            -dname "CN=Personal, OU=Dev, O=Personal, L=City, ST=State, C=CN"
 
-      - name: Build signed AAB + APK
+      - name: Build signed APK
         working-directory: android-app
         env:
           ADFC_KEYSTORE: ${{ github.workspace }}/adfc-upload.jks
-          ADFC_STOREPASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ADFC_STOREPASS: "123456"
           ADFC_KEYALIAS: upload
-          ADFC_KEYPASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ADFC_KEYPASS: "123456"
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon --console=plain \
             -PversionName="${{ github.event.inputs.versionName }}" \
             -PversionCode="${{ github.event.inputs.versionCode }}" \
-            :app:bundleRelease :app:assembleRelease
+            :app:assembleRelease
 
       - name: Clean up keystore
         if: always()
@@ -80,7 +82,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: adFreeCell-offline
-          path: |
-            android-app/app/build/outputs/bundle/release/app-release.aab
-            android-app/app/build/outputs/apk/release/app-release.apk
+          path: android-app/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: warn
